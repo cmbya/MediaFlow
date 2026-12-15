@@ -178,17 +178,109 @@ def child(cmd, args, url, p):
     return json.loads(result.stdout)
 
 
+class InstagramError(ValueError):
+    """Fixed messages only. Never include raw responses or login data."""
+
+
+def ig_post(url):
+    m = re.fullmatch(
+        r"/(?:[A-Za-z0-9_.]+/)?(p|reels?|tv)/([A-Za-z0-9_-]+)/?", urlparse(url).path
+    )
+    if m and not urlparse(url).path.startswith("/share/"):
+        kind = "reel" if m[1] == "reels" else m[1]
+        return f"https://www.instagram.com/{kind}/{m[2]}/"
+
+
+def instagram_link(url):
+    path = urlparse(url).path
+    if not re.fullmatch(r"/share/(?:p/|reels?/|tv/)?[A-Za-z0-9_-]+/?", path):
+        if direct := ig_post(url):
+            return direct
+        raise ValueError("请使用 Instagram 帖子、Reel 或分享链接")
+    # Resolve only on Instagram. Stop before requesting the post itself.
+    sites = (
+        "www.instagram.com",
+        "instagram.com",
+        "m.instagram.com",
+        "instagr.am",
+        "www.instagr.am",
+    )
+    headers = {
+        "User-Agent": UA,
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    try:
+        with httpx.Client(
+            trust_env=False,
+            proxy=proxy("Instagram"),
+            cookies=login_store.jar("Instagram"),
+            headers=headers,
+            timeout=12,
+            follow_redirects=False,
+        ) as c:
+            for _ in range(5):
+                if (
+                    not allowed(url, DOMAINS["Instagram"])
+                    or urlparse(url).hostname not in sites
+                ):
+                    raise ValueError("Instagram 分享地址跳转到了非受信任站点")
+                if direct := ig_post(url):
+                    return direct
+                if urlparse(url).path.startswith(
+                    ("/accounts/", "/challenge/", "/checkpoint/")
+                ):
+                    raise ValueError(
+                        "Instagram 要求登录或验证，请在网页确认能打开原帖后更新 Cookie"
+                    )
+                with c.stream("GET", url) as r:
+                    if r.is_redirect and r.headers.get("location"):
+                        url = urljoin(url, r.headers["location"])
+                        continue
+                    if r.status_code == 429:
+                        raise ValueError("Instagram 请求过于频繁，请稍后重试")
+                    if r.status_code in (401, 403):
+                        raise ValueError(
+                            "Instagram 拒绝访问分享链接，请检查登录状态和访问权限"
+                        )
+                    if r.status_code == 404:
+                        raise ValueError("Instagram 分享链接不可用，请重新复制原帖地址")
+                    if r.status_code >= 400:
+                        raise ValueError(f"Instagram 分享链接返回 HTTP {r.status_code}")
+                    break
+    except httpx.HTTPError as exc:
+        raise ValueError(
+            "无法连接 Instagram 分享页，请检查 NAS 网络和 Instagram 代理"
+        ) from exc
+    raise ValueError(
+        "Instagram 未返回原帖地址，请在浏览器打开分享链接并复制跳转后的 /p/ 或 /reel/ 地址"
+    )
+
+
 def gallery(url, profile=False):
-    return [
-        row
-        for row in child(
-            "gallery_dl",
-            ["--config-ignore", "-j"] + (["--post-range", "1-12"] if profile else []),
-            url,
-            "Instagram",
-        )
-        if row[0] == 3
-    ]
+    result = child(
+        "gallery_dl",
+        ["--config-ignore", "-j"] + (["--post-range", "1-12"] if profile else []),
+        url,
+        "Instagram",
+    )
+    rows = [row for row in result if row[0] == 3]
+    if rows:
+        return rows
+    # gallery-dl -j may return exit code 0 alongside an error event.
+    for row in result:
+        if row[0] != -1 or not isinstance(row[1], dict):
+            continue
+        msg = str(row[1]).lower()
+        if "429" in msg or "ratelimit" in msg:
+            raise InstagramError("Instagram 限流，请稍后重试")
+        if "401" in msg or "login" in msg or "authenticat" in msg:
+            raise InstagramError(
+                "Instagram 未接受当前登录状态，请在已登录的 Instagram 页面重新导出含 sessionid 的 Cookie"
+            )
+        if "403" in msg or "authorization" in msg:
+            raise InstagramError("Instagram 拒绝访问，请确认当前账号能查看原帖")
+    raise InstagramError("Instagram 未返回媒体，请确认原帖仍可访问")
 
 
 def fallback(url, p):
@@ -256,6 +348,8 @@ def primary(url, p):
 
 def resolve(url):
     p = platform(url)
+    if p == "Instagram":
+        url = instagram_link(url)
     engines = [("ALLParse", primary)]
     engines.append(("gallery-dl" if p == "Instagram" else p + "页面", fallback))
     if p != "快手":
@@ -286,7 +380,10 @@ def resolve(url):
         except Exception as exc:
             if isinstance(exc, ReviewPending):
                 raise ValueError(str(exc)) from exc
-            errors.append(name + " " + type(exc).__name__)
+            if isinstance(exc, InstagramError):
+                errors.append(name + " " + str(exc))
+            else:
+                errors.append(name + " " + type(exc).__name__)
     raise ValueError("解析失败 · " + " / ".join(errors))
 
 

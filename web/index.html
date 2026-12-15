@@ -39,6 +39,9 @@
 <article class="settings" v-for="(item,p) in prefs.cookies" :key="p">
 <div class="row"><h3>{{p}}</h3><div><em>{{item.enabled?'使用中':item.saved?'已停用':'未配置'}}</em>
 <button v-if="item.saved" :disabled="busy" @click="cookie(p,!item.enabled,'toggle')">{{item.enabled?'停用':'启用'}}</button></div></div>
+<p v-if="p==='Instagram'">登录 instagram.com 后，在该标签页打开插件，选 Netscape → Export，只导出当前网站。</p>
+<p v-if="item.session_present===false" role="alert">未检测到未过期的 sessionid，请登录 Instagram 后重新导出。</p>
+<p v-if="item.session_present===true">已检测到 sessionid，登录是否有效以实际请求为准。</p>
 <textarea rows="2" autocomplete="off" spellcheck="false" :aria-label="p+' Cookie'" v-model="cookieText[p]" :placeholder="item.saved?'已加密保存，粘贴新内容可替换':'name=value; name2=value2'"></textarea>
 <div class="row"><label class="import">导入文件<input type="file" accept=".txt,text/plain" @change="readFile(p,$event)"></label>
 <aside><button v-if="item.saved" :disabled="busy" @click="cookie(p,false,'clear')">清除</button>

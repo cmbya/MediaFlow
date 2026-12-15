@@ -1,5 +1,5 @@
 appname=mediaflow
-version=0.1.2
+version=0.1.3
 display_name=MediaFlow
 desc=抖音、快手与 Instagram 媒体下载、归档和作者订阅（测试版）
 source=thirdparty

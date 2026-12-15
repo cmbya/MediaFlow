@@ -244,7 +244,7 @@ class Checks(unittest.TestCase):
                 self.assertNotIn("private-test-value", store.file_for(p).read_text())
                 self.assertNotIn("private-test-value", c.get("/api/settings").text)
                 app.init()
-                with httpx.Client(cookies=store.jar(p)) as http:
+                with httpx.Client(cookies=store.jar(p), trust_env=False) as http:
                     self.assertIn(
                         "private-test-value",
                         http.build_request("GET", "https://www." + domain).headers[
@@ -322,3 +322,77 @@ class Checks(unittest.TestCase):
             for bad in ["../data", str(app.DATA), str(new / "跳转"), "/etc", ""]:
                 self.assertRaises(ValueError, app.set_root, {"path": bad})
             self.assertEqual(app.listing()["root"], str(new / "新作品"))
+
+    def test_share_with_and_without_cookie(self):
+        store = app.login_store
+        client = httpx.Client
+        for enabled in (False, True):
+            store.update("Instagram", enabled, "sessionid=dummy")
+
+            def redirect(request):
+                self.assertEqual(
+                    "sessionid=dummy" in request.headers.get("cookie", ""), enabled
+                )
+                return httpx.Response(
+                    302, headers={"location": "/reel/ABC_12/?igsh=xyz"}
+                )
+
+            def factory(**kwargs):
+                return client(transport=httpx.MockTransport(redirect), **kwargs)
+
+            result = dict(
+                id="ABC_12", author={"name": "test"}, assets=parsed()["assets"]
+            )
+            with (
+                patch("resolve.httpx.Client", side_effect=factory),
+                patch("resolve.primary", return_value=result) as primary,
+                patch("resolve.fallback", return_value=result) as fallback,
+            ):
+                for kind in ("", "reel/", "p/"):
+                    link = "https://www.instagram.com/share/" + kind + "example"
+                    resolve.resolve(link)
+                    (fallback if enabled else primary).assert_called_with(
+                        "https://www.instagram.com/reel/ABC_12/", "Instagram"
+                    )
+                (primary if enabled else fallback).assert_not_called()
+
+    def test_share_redirect_safety(self):
+        client = httpx.Client
+        for target, reason in (
+            ("https://example.org/p/abc/", "非受信任"),
+            ("/accounts/login/?next=xyz", "登录"),
+            ("/share/again", "原帖地址"),
+        ):
+
+            def factory(**kwargs):
+                return client(
+                    transport=httpx.MockTransport(
+                        lambda req: httpx.Response(302, headers={"location": target})
+                    ),
+                    **kwargs,
+                )
+
+            with patch("resolve.httpx.Client", side_effect=factory):
+                self.assertRaisesRegex(
+                    ValueError,
+                    reason,
+                    resolve.instagram_link,
+                    "https://www.instagram.com/share/example",
+                )
+
+    def test_gallery_login_error(self):
+        with patch(
+            "resolve.child",
+            return_value=[[-1, {"error": "HttpError", "message": "401 Unauthorized"}]],
+        ):
+            self.assertRaisesRegex(
+                ValueError,
+                "sessionid",
+                resolve.gallery,
+                "https://www.instagram.com/p/demo/",
+            )
+        for cookie, expected in [("csrftoken=fake", False), ("sessionid=test", True)]:
+            app.login_store.update("Instagram", True, cookie)
+            self.assertEqual(
+                app.preferences()["cookies"]["Instagram"]["session_present"], expected
+            )

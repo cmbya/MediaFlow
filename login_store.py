@@ -171,3 +171,16 @@ def export(p):
         with tempfile.NamedTemporaryFile(dir=d, delete=False, suffix=".txt") as f:
             f.write(text.encode())
         yield ["--cookies", f.name]
+
+
+def public_status(p):
+    with LOCK:
+        info = status(p)
+        if p == "Instagram" and info["enabled"]:
+            try:
+                info["session_present"] = any(
+                    c.name == "sessionid" and bool(c.value) for c in jar(p)
+                )
+            except ValueError:
+                info["session_present"] = False
+        return info

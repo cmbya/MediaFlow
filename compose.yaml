@@ -1,7 +1,7 @@
 services:
   mediaflow:
     build: .
-    image: mediaflow:0.1.2
+    image: mediaflow:0.1.3
     platform: linux/amd64
     restart: unless-stopped
     init: true

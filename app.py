@@ -426,7 +426,7 @@ def preferences():
     return dict(
         root=current_root(),
         roots=[str(p) for p in roots()],
-        cookies={p: login_store.status(p) for p in login_store.SITES},
+        cookies={p: login_store.public_status(p) for p in login_store.SITES},
     )
 
 
@@ -438,7 +438,7 @@ def set_login(body: dict):
     login_store.update(
         p, body.get("enabled"), body.get("value", ""), body.get("clear") is True
     )
-    return login_store.status(p)
+    return login_store.public_status(p)
 
 
 @app.post("/api/settings/root")
