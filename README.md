@@ -7,9 +7,9 @@
 1. 打开 [Actions → Build MediaFlow](https://github.com/cmbya/MediaFlow/actions/workflows/build.yml)，点击 **Run workflow**，选择 main。
 2. 版本号可留空，默认读取 fnos/manifest。升级安装可填写更高的三段式版本号。只影响本次构建，不修改仓库文件。
 3. 默认只构建飞牛 FPK。勾选 Docker 后额外生成 linux/amd64 镜像包。
-4. 任务成功后在运行页面下方的 Artifacts 下载对应压缩包，解压后得到 FPK 或镜像 tar.gz 和 SHA256SUMS。镜像可用 docker load -i 文件名.tar.gz 导入。使用导入镜像时将 compose.yaml 的 image 标签改成此次版本，并用 docker compose up -d --no-build 启动。
+4. main 构建和检查全部通过后，从 [Releases](https://github.com/cmbya/MediaFlow/releases) 直接下载 FPK、SHA256SUMS 和可选的 Docker 镜像 tar.gz。Actions 运行页也保留 Artifacts。镜像可用 docker load -i 文件名.tar.gz 导入。使用导入镜像时将 compose.yaml 的 image 标签改成此次版本，并用 docker compose up -d --no-build 启动。
 
-无需自行配置仓库密钥。仅手动触发，无定时任务，不自动发布 Release 或推送镜像。
+仅手动触发，发布使用 GitHub 自动提供的令牌。仅 main 发布正式版，标签格式为 v0.1.1。已存在的版本和标签不会覆盖，请填写新的版本号。其他分支仅保留 Artifacts。
 
 ## 飞牛安装
 
@@ -40,7 +40,7 @@
 
 ## 源码与构建
 
-源码在压缩包根目录。Linux x86_64、Python 3.12、Node.js 22、npm、fnpack 1.2.3。新建虚拟环境后执行 pip install -r requirements.txt、bash engine-build.sh、python -m unittest、bash package.sh。输出在 build/fnos/mediaflow.fpk。若要用新产物构建镜像，先将 FPK 复制到根目录并命名为 mediaflow.fpk。手动 Actions 工作流只生成构建产物，不发布 Release。源代码改动后直接执行 docker compose build 仍使用已有 FPK，必须先重建 FPK。
+源码在压缩包根目录。Linux x86_64、Python 3.12、Node.js 22、npm、fnpack 1.2.3。新建虚拟环境后执行 pip install -r requirements.txt、bash engine-build.sh、python -m unittest、bash package.sh。输出在 build/fnos/mediaflow.fpk。若要用新产物构建镜像，先将 FPK 复制到根目录并命名为 mediaflow.fpk。源代码改动后直接执行 docker compose build 仍使用已有 FPK，必须先重建 FPK。
 
 打包的解析适配器来自 https://github.com/hey-yx/allparse v1.0.4（Apache-2.0），入口 entry.ts 仅注册三个平台，使用 Bun 1.3.10 x64 baseline 和 impit 0.14.10，不启动第三方管理面板。参考 https://github.com/coflyn/Mori 的多字段页面提取思路，未接入第三方解析站。网页使用本地 Vue 3.5.47。备用工具 https://github.com/mikf/gallery-dl 1.32.22、https://github.com/yt-dlp/yt-dlp 2026.12.12。许可文件见 engine 和 web。对外再分发前需核对组件及对应源码提供义务。
 

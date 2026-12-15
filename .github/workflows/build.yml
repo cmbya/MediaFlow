@@ -18,17 +18,21 @@ jobs:
     name: fnOS x86_64
     runs-on: ubuntu-22.04
     timeout-minutes: 35
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: 确认版本
+        id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           version="${INPUT_VERSION:-$(sed -n 's/^version=//p' fnos/manifest)}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::版本号应为 x.y.z"; exit 1; }
           sed -i "s/^version=.*/version=$version/" fnos/manifest
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with:
@@ -83,3 +87,56 @@ jobs:
           path: docker-out/
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    name: 发布 GitHub Release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: mediaflow-release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: MediaFlow-${{ env.VERSION }}-fnOS-x86
+          path: fpk
+      - uses: actions/download-artifact@v8
+        if: inputs.docker
+        with:
+          name: MediaFlow-${{ env.VERSION }}-Docker-amd64
+          path: image
+      - name: 核对产物并合并校验文件
+        env:
+          INCLUDE_DOCKER: ${{ inputs.docker }}
+        run: |
+          mkdir release
+          (cd fpk && sha256sum -c SHA256SUMS)
+          cp "fpk/MediaFlow-$VERSION-x86.fpk" release/
+          if [[ "$INCLUDE_DOCKER" == true ]]; then
+            (cd image && sha256sum -c SHA256SUMS)
+            cp "image/MediaFlow-$VERSION-amd64.tar.gz" release/
+          fi
+          (cd release && sha256sum MediaFlow-* > SHA256SUMS)
+      - name: 发布正式版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::$tag 已发布，请填写更高的版本号重新运行。"
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::标签 $tag 已存在，请使用新的版本号。"
+            exit 1
+          fi
+          gh release create "$tag" release/* --target "$GITHUB_SHA" \
+            --title "MediaFlow $tag" --generate-notes
+          echo "[MediaFlow $tag]($GITHUB_SERVER_URL/$GH_REPO/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
