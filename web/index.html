@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MediaFlow · 私人媒体库</title><link href="/style.css" rel="stylesheet"><script src="/vue.js" defer></script><script src="/ui.js" defer></script></head>
+<body><div id="app" v-cloak>
+<header><strong><b>▶</b> MediaFlow</strong><nav v-if="signed"><button v-for="t in tabs" :class="{active:t===tab}" @click="tab=t;query='';msg=''">{{t}}</button></nav><button v-if="signed" @click="logout">退出</button></header>
+<main>
+<form class="panel login" v-if="!signed" @submit.prevent="login"><small>MEDIAFLOW　/　NAS</small><h1>打开私人媒体库</h1><p>输入安装时设置的访问密钥</p><input type="password" v-model="key" autocomplete="current-password" placeholder="访问密钥" required><button class="primary">登录</button><p role="alert">{{msg}}</p></form>
+<template v-else>
+<div v-if="tab==='下载'" class="panel">
+<small>抖音　 /　 快手　 /　 Instagram</small><h1>把喜欢的作品存到 NAS</h1>
+<textarea v-model="input" @input="preview=null" placeholder="粘贴分享文案或链接，每次最多 30 条" rows="3"></textarea>
+<div class="row"><span>{{active}} 个任务进行中</span><aside><button :disabled="busy||!input.trim()" @click="inspect">解析第一条</button><button class="primary" :disabled="!input.trim()||busy" @click="add">全部下载</button></aside></div>
+<p v-if="busy">正在处理，请稍候…</p><p v-if="preview">{{preview.author}} · {{preview.title}} · {{preview.types.length}} 项 / {{preview.engine}}</p>
+</div>
+<form v-if="tab==='作者订阅'" class="panel" @submit.prevent="subscribe">
+<small>实验功能　 /　 最多检查最近 12 条</small><h1>跟踪作者更新</h1>
+<input required v-model="author" placeholder="粘贴作者主页完整网址"><div class="row"><label>每 <input type="number" min="1" max="720" v-model="hours" required> 小时检查</label><button class="primary">添加订阅</button></div><p>首次会下载发现的作品。动态主页可能无法识别，检查结果会显示在下方。</p></form>
+<p v-if="msg" role="alert">{{msg}}</p>
+<div class="row title"><h2>{{tab==='下载'?'下载记录':tab}} <span>{{visible.length}}</span></h2><input type="search" v-model="query" placeholder="搜索作者、平台或标题"></div>
+<section v-if="!visible.length" class="empty">{{query?'没有匹配的记录':tab==='媒体库'?'下载完成后，作品会出现在这里':tab==='下载'?'还没有下载任务':'还没有订阅作者'}}</section>
+<article v-for="j in visible" :key="tab+j.id">
+<div class="row"><small>{{j.p}}　{{j.author||''}}</small><em :class="j.status">{{j.status||('每 '+j.hours+' 小时')}}</em></div>
+<h3>{{j.title||j.url}}</h3><p>{{j.engine}}　{{j.note}}</p>
+<div v-if="tab==='媒体库'" class="gallery"><template v-for="(file,n) in j.files"><video v-if="/\.(mp4|mov)$/.test(file)" controls playsinline preload="metadata" :src="'/api/file/'+j.id+'/'+n"></video><a v-else :href="'/api/file/'+j.id+'/'+n" target="_blank" rel="noopener"><img loading="lazy" :src="'/api/file/'+j.id+'/'+n" alt="作品图片"></a></template></div>
+<div class="row"><span>{{j.files?.length?j.files[0].split('/').slice(0,-1).join('/'):(j.due?'下次检查 '+new Date(j.due*1000).toLocaleString():'')}}</span><aside>
+<template v-if="tab==='作者订阅'"><button @click="action('check',j.id)">立即检查</button><button @click="remove(j)">取消订阅</button></template>
+<template v-else><button v-if="['暂停','失败'].includes(j.status)" @click="action('retry',j.id)">重新排队</button><button v-if="j.status==='等待'" @click="action('pause',j.id)">暂停</button><a :href="j.url" target="_blank" rel="noopener noreferrer">原作品 ↗</a></template>
+</aside></div></article>
+<footer>存储位置　{{root}}</footer>
+</template>
+</main></div></body></html>

@@ -1,0 +1,22 @@
+services:
+  mediaflow:
+    build: .
+    image: mediaflow:0.1.0
+    platform: linux/amd64
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${HOST_PORT:-18086}:18086"
+    environment:
+      MF_TOKEN: "${MF_TOKEN:?Set MF_TOKEN in .env}"
+      MF_SHORTCUT: "${MF_SHORTCUT:-}"
+      BARK_URL: "${BARK_URL:-}"
+      PROXY_INSTAGRAM: "${PROXY_INSTAGRAM:-}"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+      - "${MEDIA_DIR:-./downloads}:/downloads"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

@@ -1,0 +1,16 @@
+.env
+data/
+downloads/
+*.fpk
+dist/
+build/
+__pycache__/
+*.spec
+.ruff_cache/
+engine/bun
+engine/node_modules/
+
+SHA256SUMS
+engine/parse.js
+out/
+.venv/

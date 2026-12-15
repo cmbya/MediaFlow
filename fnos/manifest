@@ -1,0 +1,12 @@
+appname=mediaflow
+version=0.1.0
+display_name=MediaFlow
+desc=抖音、快手与 Instagram 媒体下载、归档和作者订阅（测试版）
+source=thirdparty
+platform=x86
+maintainer=MediaFlow
+ctl_stop=true
+service_port=18086
+checkport=true
+desktop_uidir=ui
+desktop_applaunchname=mediaflow.Application

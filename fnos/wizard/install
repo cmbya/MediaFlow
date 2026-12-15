@@ -1,0 +1,1 @@
+[{"stepTitle":"MediaFlow · 私人媒体库","items":[{"type":"password","field":"mf_password","label":"访问密钥（至少 16 位英文或数字）","rules":[{"required":true,"message":"请设置密钥"},{"min":16,"message":"密钥过短"},{"pattern":"^[A-Za-z0-9_-]{16,128}$","message":"请输入 16 至 128 位英文、数字、下划线或短横线"}]},{"type":"tips","helpText":"请保存密钥。打开飞牛桌面应用后输入。服务端口 18086，仅建议在可信内网使用。下载到应用共享目录 mediaflow/downloads。"}]}]

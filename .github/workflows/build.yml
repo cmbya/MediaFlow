@@ -1,0 +1,85 @@
+name: Build MediaFlow
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（可留空，默认读取 fnos/manifest，如 0.1.0）'
+        required: false
+        type: string
+      docker:
+        description: '同时构建并导出 Docker 镜像（linux/amd64）'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: fnOS x86_64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 确认版本
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-$(sed -n 's/^version=//p' fnos/manifest)}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::版本号应为 x.y.z"; exit 1; }
+          sed -i "s/^version=.*/version=$version/" fnos/manifest
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: engine/package-lock.json
+      - name: 安装依赖并验证 fnpack
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+          curl --retry 4 -fsSL https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64 -o "$RUNNER_TEMP/fnpack"
+          echo "54b97fa7b70968c4d05c79840f5daeff508957d0bb2062fdb0376d00d9615c93  $RUNNER_TEMP/fnpack" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/fnpack"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: 构建解析器并测试三个平台
+        run: bash engine-build.sh
+      - name: 测试下载队列、订阅与鉴权
+        run: python -m unittest -v
+      - name: 编译原生 FPK 并解包验证
+        run: |
+          bash package.sh
+          bash verify-fpk.sh
+          mkdir -p out
+          cp build/fnos/mediaflow.fpk "out/MediaFlow-$VERSION-x86.fpk"
+          (cd out && sha256sum *.fpk > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MediaFlow-${{ env.VERSION }}-fnOS-x86
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
+      - name: 构建并检查 Docker 镜像
+        if: inputs.docker
+        run: |
+          cp build/fnos/mediaflow.fpk mediaflow.fpk
+          image="mediaflow:$VERSION"
+          docker build -t "$image" .
+          cid=$(docker run -d -p 127.0.0.1:18086:18086 -e MF_TOKEN="$(openssl rand -hex 24)" "$image")
+          trap 'docker logs "$cid"; docker rm -f "$cid"' EXIT
+          curl -fsS --retry 8 --retry-connrefused --retry-delay 2 http://127.0.0.1:18086/health
+          mkdir docker-out
+          docker save "$image" | gzip -1 > "docker-out/MediaFlow-$VERSION-amd64.tar.gz"
+          (cd docker-out && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: inputs.docker
+        with:
+          name: MediaFlow-${{ env.VERSION }}-Docker-amd64
+          path: docker-out/
+          if-no-files-found: error
+          compression-level: 0

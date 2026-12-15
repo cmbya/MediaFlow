@@ -1,0 +1,33 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$TRIM_PKGVAR"
+pidfile="$TRIM_PKGVAR/mediaflow.pid"
+binary="$TRIM_APPDEST/bin/mediaflow"
+running(){
+    [[ -s "$pidfile" ]] && pid=$(cat "$pidfile") && [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$(readlink /proc/$pid/exe)" == "$binary" || "$(readlink /proc/$pid/exe)" == "$(readlink -f "$binary")" ]]
+}
+case "$1" in
+start)
+    if running; then exit 0; fi
+    export MF_TOKEN="$(cat "$TRIM_PKGETC/token")" MF_DATA="$TRIM_PKGVAR" MF_PORT="${TRIM_SERVICE_PORT:-18086}"
+    export MF_MEDIA="${TRIM_DATA_SHARE_PATHS%%:*}"
+    [[ -d "$MF_MEDIA" && -w "$MF_MEDIA" ]] || exit 1
+    for key in PROXY_INSTAGRAM MF_PROXY_ALL BARK_URL MF_SHORTCUT; do
+        if [[ -s "$TRIM_PKGETC/$key" ]]; then export "$key=$(cat "$TRIM_PKGETC/$key")"; fi
+    done
+    setsid "$binary" >>service.log 2>&1 </dev/null &
+    echo $! > "$pidfile"
+    sleep 2
+    running || exit 1
+    ;;
+stop)
+    if running; then
+        kill -TERM -- "-$pid"
+        for i in {1..12}; do running || break; sleep 0.5; done
+        if running; then exit 1; fi
+    fi
+    rm -f "$pidfile";;
+status) running || exit 3;;
+*) exit 1;;
+esac

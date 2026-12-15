@@ -1,0 +1,13 @@
+{
+    ".url": {
+        "mediaflow.Application": {
+            "title": "MediaFlow",
+            "icon": "images/icon_{0}.png",
+            "type": "url",
+            "protocol": "http",
+            "port": "18086",
+            "url": "/",
+            "allUsers": false
+        }
+    }
+}
