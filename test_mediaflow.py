@@ -155,3 +155,38 @@ class Checks(unittest.TestCase):
                 resolve.resolve,
                 "https://www.kuaishou.com/short-video/abc",
             )
+
+    def test_shortcut_get(self):
+        with patch.dict(os.environ, MF_TOKEN="12345678", MF_SHORTCUT=""):
+            client = TestClient(app.app)
+            admin = {"Authorization": "Bearer 12345678"}
+            self.assertEqual(client.get("/api/shortcut").status_code, 401)
+            key = client.get("/api/shortcut", headers=admin).json()["key"]
+            self.assertEqual(len(key), 32)
+            app.init()
+            self.assertEqual(app.shortcut_key(), key)
+            path = "/api/mcp/save"
+            for bad in ("", "wrong", "12345678"):
+                self.assertEqual(client.get(path, params={"key":bad, "url":url}).status_code, 401)
+            self.assertEqual(client.get(path, params={"key":key}).status_code, 400)
+            self.assertEqual(client.get(path, params={"key":key,"url":"https://localhost/"}).status_code, 400)
+            self.assertFalse(app.listing()["jobs"])
+            for i, link in enumerate(["https://v.douyin.com/ABC/", "https://v.kuaishou.com/xyz",
+                                      "https://www.instagram.com/reel/abc/?a=1&b=c%2Bd"], 1):
+                result = client.get(path, params={"key":key, "url":"复制打开 "+link+" 看作品"})
+                self.assertEqual(result.json(), {"ok":True, "task_id":i, "ids":[i]})
+                raw = client.get(f"{path}?key={key}&url={link}")
+                self.assertEqual(raw.json(), result.json())
+                self.assertEqual(app.listing()["jobs"][0]["url"], link)
+            self.assertEqual(client.get("/api/list",headers={"Authorization":"Bearer "+key}).status_code,401)
+            self.assertEqual(client.post("/api/shortcut/rotate").status_code,401)
+            new = client.post("/api/shortcut/rotate", headers=admin).json()["key"]
+            self.assertNotEqual(new, key)
+            self.assertEqual(client.get(path, params={"key":key,"url":url}).status_code,401)
+            self.assertEqual(client.get(path, params={"key":new,"url":url}).status_code,200)
+
+    def test_explicit_shortcut(self):
+        with patch.dict(os.environ, MF_TOKEN="password", MF_SHORTCUT="custom-key"):
+            c = TestClient(app.app)
+            self.assertEqual(c.get("/api/mcp/save",params={"key":"custom-key","url":url}).status_code,200)
+            self.assertEqual(c.post("/api/shortcut/rotate", headers={"Authorization":"Bearer password"}).status_code,409)

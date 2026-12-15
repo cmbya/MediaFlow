@@ -1,0 +1,1 @@
+[{"stepTitle":"修改登录密码","items":[{"type":"password","field":"mf_password","label":"新密码","rules":[{"required":true,"message":"请输入新密码"},{"pattern":"^[A-Za-z0-9_-]{8,128}$","message":"请输入 8 至 128 位英文、数字、下划线或短横线"}]},{"type":"tips","helpText":"保存后请重启 MediaFlow，再使用新密码登录。快捷指令 Key 保持不变。"}]}]

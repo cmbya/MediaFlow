@@ -3,7 +3,7 @@
 <body><div id="app" v-cloak>
 <header><strong><b>▶</b> MediaFlow</strong><nav v-if="signed"><button v-for="t in tabs" :class="{active:t===tab}" @click="tab=t;query='';msg=''">{{t}}</button></nav><button v-if="signed" @click="logout">退出</button></header>
 <main>
-<form class="panel login" v-if="!signed" @submit.prevent="login"><small>MEDIAFLOW　/　NAS</small><h1>打开私人媒体库</h1><p>输入安装时设置的访问密钥</p><input type="password" v-model="key" autocomplete="current-password" placeholder="访问密钥" required><button class="primary">登录</button><p role="alert">{{msg}}</p></form>
+<form class="panel login" v-if="!signed" @submit.prevent="login"><small>MEDIAFLOW　/　NAS</small><h1>打开私人媒体库</h1><p>输入登录密码（至少 8 位）</p><input type="password" v-model="key" autocomplete="current-password" placeholder="登录密码" minlength="8" required><button class="primary">登录</button><p role="alert">{{msg}}</p></form>
 <template v-else>
 <div v-if="tab==='下载'" class="panel">
 <small>抖音　 /　 快手　 /　 Instagram</small><h1>把喜欢的作品存到 NAS</h1>
@@ -15,6 +15,14 @@
 <small>实验功能　 /　 最多检查最近 12 条</small><h1>跟踪作者更新</h1>
 <input required v-model="author" placeholder="粘贴作者主页完整网址"><div class="row"><label>每 <input type="number" min="1" max="720" v-model="hours" required> 小时检查</label><button class="primary">添加订阅</button></div><p>首次会下载发现的作品。动态主页可能无法识别，检查结果会显示在下方。</p></form>
 <p v-if="msg" role="alert">{{msg}}</p>
+<section v-if="tab==='下载'" class="panel">
+<button @click="toggleKey">{{prefix?'隐藏快捷指令地址':'iPhone 快捷指令 · 获取地址'}}</button>
+<template v-if="prefix">
+<p>把下面的地址复制到快捷指令，再在末尾插入经过 URL 编码的分享链接或文案。使用 GET，无需添加请求头。</p>
+<input aria-label="快捷指令地址" ref="prefix" readonly :value="prefix" @click="$event.target.select()">
+<div class="row"><button class="primary" @click="copyKey">复制地址</button><button v-if="managed" @click="rotate">重置 Key</button></div>
+<p>此地址只用于提交下载。请勿公开或通过不可信的代理转发。</p>
+</template></section>
 <div class="row title"><h2>{{tab==='下载'?'下载记录':tab}} <span>{{visible.length}}</span></h2><input type="search" v-model="query" placeholder="搜索作者、平台或标题"></div>
 <section v-if="!visible.length" class="empty">{{query?'没有匹配的记录':tab==='媒体库'?'下载完成后，作品会出现在这里':tab==='下载'?'还没有下载任务':'还没有订阅作者'}}</section>
 <article v-for="j in visible" :key="tab+j.id">

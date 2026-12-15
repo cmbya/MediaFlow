@@ -1,4 +1,4 @@
-# MediaFlow 0.1.0 · 飞牛 x86 测试版
+# MediaFlow 0.1.1 · 飞牛 x86 测试版
 
 只下载本人或获授权的作品。服务只在受信任内网使用，HTTP 上的密钥没有传输加密。外网使用需要独立配置 HTTPS 和访问控制。不要把 .env、Cookie、任务库或带签名的分享链接放进公开仓库。
 
@@ -13,11 +13,11 @@
 
 ## 飞牛安装
 
-在应用中心手动安装从构建产物解压得到的 .fpk。安装时设置 16 至 128 位随机密钥，可用英文、数字、下划线和短横线。程序在 18086 端口启动。在桌面打开 MediaFlow，或在内网打开 http://NAS-IP:18086 。使用安装密钥登录。文件写入应用共享目录 mediaflow/downloads，网页底部显示绝对路径。请先检查该共享目录权限。未改动已有 F2Media、ZJJX 或系统代理。
+在应用中心手动安装从构建产物解压得到的 .fpk。安装时设置 8 至 128 位随机密钥，可用英文、数字、下划线和短横线。程序在 18086 端口启动。在桌面打开 MediaFlow，或在内网打开 http://NAS-IP:18086 。使用安装密钥登录。文件写入应用共享目录 mediaflow/downloads，网页底部显示绝对路径。请先检查该共享目录权限。未改动已有 F2Media、ZJJX 或系统代理。
 
 ## Docker 方式
 
-与 FPK 二选一。使用源码构建时，将 Actions 下载的 FPK 重命名为 mediaflow.fpk 放在仓库根目录。构建从同目录的 FPK 提取运行包，无需在容器内安装飞牛。仅支持 linux/amd64。先将 .env.example 复制为 .env，设置 MF_TOKEN 为 32 位随机英文数字，设置 MEDIA_DIR 为挂载路径。默认示例为 /vol2/1000/图库/短视频，确保文件夹可写。根据需要填写独立的 MF_SHORTCUT、PROXY_INSTAGRAM 和 BARK_URL。使用 docker compose up -d --build 启动，docker compose logs -f 查看日志。容器只挂载 data 和下载目录。宿主端口可通过 HOST_PORT 修改。默认以容器内 root 运行，可按需指定 user 并授权两个目录。修改环境变量后重新创建容器。停止用 docker compose down。
+与 FPK 二选一。使用源码构建时，将 Actions 下载的 FPK 重命名为 mediaflow.fpk 放在仓库根目录。构建从同目录的 FPK 提取运行包，无需在容器内安装飞牛。仅支持 linux/amd64。先将 .env.example 复制为 .env，设置 MF_TOKEN 为至少 8 位随机英文数字，设置 MEDIA_DIR 为挂载路径。默认示例为 /vol2/1000/图库/短视频，确保文件夹可写。根据需要填写独立的 MF_SHORTCUT、PROXY_INSTAGRAM 和 BARK_URL。使用 docker compose up -d --build 启动，docker compose logs -f 查看日志。容器只挂载 data 和下载目录。宿主端口可通过 HOST_PORT 修改。默认以容器内 root 运行，可按需指定 user 并授权两个目录。修改环境变量后重新创建容器。停止用 docker compose down。
 
 ## 使用
 
@@ -26,6 +26,16 @@
 - 媒体库只展示本应用完成的记录。若浏览器不支持视频编码，可以直接在飞牛共享目录中查看原文件。
 - 订阅支持抖音 /user/、快手 /profile/ 和 Instagram /用户名/ 完整主页。添加后约 10 秒内开始首次检查，此后按间隔检查。首轮也会下载，最多处理 12 条可识别链接。国内平台从公开页面找作品链接，可能漏掉动态加载内容或误收推荐作品，尚未验证作者归属，建议先用一个作者测试。Instagram 用 gallery-dl。未提供历史全量抓取。
 - 可选登录文件使用 Netscape 格式，放在数据目录的 Instagram.txt 或 抖音.txt，设置仅服务账户可读。仅 gallery-dl、yt-dlp 子进程会读取，文件为明文。飞牛数据目录是 TRIM_PKGVAR，Docker 为 ./data。飞牛可在 TRIM_PKGETC 目录创建 PROXY_INSTAGRAM、MF_SHORTCUT、BARK_URL 同名纯文本文件，每个只填对应值，权限 600，重启生效。Bark 填含设备密钥的推送基址，当前仅发送成功通知。
+## iPhone 快捷指令
+
+在下载页点击「iPhone 快捷指令 · 获取地址」和「复制地址」。地址格式为 `http://NAS-IP:18086/api/mcp/save?key=独立Key&url=`。登录密码不能作为查询密钥。首次启动自动生成独立 Key，可在页面重置。已有 MF_SHORTCUT 优先使用，需在原配置处修改。升级后原密码保留，可在飞牛应用设置中改为新密码并重启。
+
+1. 获取剪贴板或分享输入，将分享链接或整段文案通过「URL 编码」处理一次。
+2. 用「文本」拼接复制的前缀和编码结果，前缀不要编码。
+3. 「获取 URL 内容」选择 GET，无需请求头。返回 ok、task_id 和 ids，表示已创建或找到对应任务。重复链接沿用原任务。错误 Key 返回 401，无有效链接返回 400。
+
+查询参数可能进入代理日志，仅在可信内网使用。不要把 Key 放入公开链接。外网建议使用 HTTPS 和以下 POST 方式。
+
 - iPhone 快捷指令使用“获取 URL 内容”，方法 POST，地址 http://NAS-IP:18086/api/v1/parse-and-download 。标头 Authorization 填 Bearer 加一个空格再加独立的 MF_SHORTCUT 密钥，正文选择 JSON，字段 url 传入分享文本。返回 ids 数组说明已排队。该密钥仅允许提交任务。不要把管理员密钥放入快捷指令。
 
 ## 源码与构建

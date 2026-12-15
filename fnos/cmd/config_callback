@@ -1,5 +1,6 @@
 #!/bin/bash
-
-### This script is called after the user change environment variables in application setting page.
-
-exit 0
+set -eu
+umask 077
+[[ "${mf_password:-}" =~ ^[A-Za-z0-9_-]{8,128}$ ]] || exit 1
+mkdir -p "$TRIM_PKGETC"
+printf '%s' "$mf_password" > "$TRIM_PKGETC/token"

@@ -54,9 +54,21 @@ def sql(q, *args):
         return [dict(r) for r in c.execute(q, args)]
 
 
+def shortcut_key():
+    key = os.getenv("MF_SHORTCUT") or (DATA / "shortcut.key").read_text().strip()
+    if not key or key == os.getenv("MF_TOKEN"):
+        return ""
+    return key
+
+
 def init():
     DATA.mkdir(exist_ok=True, parents=True)
     ROOT.mkdir(exist_ok=True, parents=True)
+    keyfile = DATA / "shortcut.key"
+    if not keyfile.exists():
+        with keyfile.open("x") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(secrets.token_hex(16))
     with db() as c:
         c.executescript("""pragma journal_mode=WAL;
         create table if not exists jobs(id integer primary key,url text unique,p text,status text,title text default '',author text default '',engine text default '',uid text,files text default '[]',note text default '',created integer,unique(p,uid));
@@ -296,10 +308,18 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 @app.middleware("http")
 async def protect(req: Request, next):
     path = req.url.path
-    if path not in ("/", "/vue.js", "/ui.js", "/style.css", "/health"):
+    if path == "/api/mcp/save":
+        keys = req.query_params.getlist("key")
+        expected = shortcut_key()
+        if not expected or len(keys) != 1 or not secrets.compare_digest(
+            keys[0].encode(), expected.encode()
+        ):
+            return JSONResponse({"detail": "快捷指令 Key 无效"}, 401,
+                                headers={"Cache-Control": "no-store"})
+    elif path not in ("/", "/vue.js", "/ui.js", "/style.css", "/health"):
         auth = req.headers.get("authorization", "")
         token = os.getenv("MF_TOKEN", "")
-        short = os.getenv("MF_SHORTCUT", "")
+        short = shortcut_key() if path == "/api/v1/parse-and-download" else ""
         if not (
             token
             and secrets.compare_digest(auth.encode(), ("Bearer " + token).encode())
@@ -352,6 +372,38 @@ def listing():
     return dict(
         jobs=rows, feeds=sql("select * from feeds order by id desc"), root=str(ROOT)
     )
+
+
+@app.get("/api/shortcut")
+def shortcut_info():
+    key = shortcut_key()
+    if not key:
+        raise HTTPException(409, "请将 MF_SHORTCUT 与登录密码设为不同的值")
+    return {"key": key, "managed": not bool(os.getenv("MF_SHORTCUT"))}
+
+
+@app.post("/api/shortcut/rotate")
+def rotate_shortcut():
+    if os.getenv("MF_SHORTCUT"):
+        raise HTTPException(409, "请修改 MF_SHORTCUT 后重启")
+    tmp = DATA / ("shortcut-" + secrets.token_hex(12))
+    with tmp.open("x") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(secrets.token_hex(16))
+    tmp.replace(DATA / "shortcut.key")
+    return shortcut_info()
+
+
+@app.get("/api/mcp/save")
+def save_shortcut(request: Request):
+    # Also accept a raw share link with its own & parameters after key=...&url=.
+    raw = request.scope["query_string"].decode("utf-8", "replace")
+    if re.match(r"^key=[^&]*&url=https?://", raw):
+        text = raw.split("&url=", 1)[1]
+    else:
+        text = request.query_params.get("url", "")
+    ids = enqueue(links(text))
+    return {"ok": True, "task_id": ids[0], "ids": ids}
 
 
 @app.post("/api/v1/parse-and-download")
@@ -424,8 +476,8 @@ def static(filename: str):
 
 
 if __name__ == "__main__":
-    if len(os.getenv("MF_TOKEN", "")) < 16:
-        sys.exit("MF_TOKEN 至少 16 位")
+    if len(os.getenv("MF_TOKEN", "")) < 8:
+        sys.exit("MF_TOKEN 至少 8 位")
     uvicorn.run(
         app,
         host=os.getenv("MF_HOST", "0.0.0.0"),
