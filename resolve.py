@@ -4,6 +4,7 @@ import json, os, re, sys, subprocess, html
 from pathlib import Path
 from urllib.parse import urlparse, unquote, urljoin
 import httpx
+import login_store
 
 BASE = (
     Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -89,7 +90,11 @@ def proxy(p):
 
 def page(url, p):
     with httpx.Client(
-        proxy=proxy(p), trust_env=False, timeout=12, headers={"User-Agent": UA}
+        proxy=proxy(p),
+        cookies=login_store.jar(p),
+        trust_env=False,
+        timeout=12,
+        headers={"User-Agent": UA},
     ) as c:
         for _ in range(5):
             if not allowed(url, DOMAINS[p]):
@@ -162,14 +167,12 @@ def dy_page(doc):
 def child(cmd, args, url, p):
     frozen = getattr(sys, "frozen", False)
     runner = [sys.executable, "--" + cmd] if frozen else [sys.executable, "-m", cmd]
-    cookie = Path(os.environ.get("MF_DATA", "data")) / (p + ".txt")
-    if cookie.is_file():
-        args += ["--cookies", str(cookie)]
     if proxy(p):
         args += ["--proxy", proxy(p)]
-    result = subprocess.run(
-        runner + args + ["--", url], capture_output=True, timeout=50
-    )
+    with login_store.export(p) as cookies:
+        result = subprocess.run(
+            runner + args + cookies + ["--", url], capture_output=True, timeout=50
+        )
     if result.returncode:
         raise ValueError("检查网络或登录状态")
     return json.loads(result.stdout)
@@ -191,6 +194,12 @@ def gallery(url, profile=False):
 def fallback(url, p):
     if p == "快手":
         m = re.search(r"/(?:short-video|fw/photo)/([a-zA-Z0-9_-]+)", urlparse(url).path)
+        if login_store.active(p):
+            try:
+                return ks_page(page(url, p))
+            except (ValueError, IndexError, StopIteration, httpx.HTTPError):
+                if not m:
+                    raise
         if m:
             url = "https://v.m.chenzhongtech.com/fw/photo/" + m[1]
         return ks_page(page(url, p))
@@ -251,6 +260,9 @@ def resolve(url):
     engines.append(("gallery-dl" if p == "Instagram" else p + "页面", fallback))
     if p != "快手":
         engines.append(("yt-dlp", ytdlp))
+    if login_store.active(p):
+        # Prefer the authenticated path. ALLParse stays anonymous.
+        engines.append(engines.pop(0))
     errors = []
     for name, fn in engines:
         try:

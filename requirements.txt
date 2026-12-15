@@ -26,3 +26,4 @@ typing_extensions==4.16.0
 urllib3==2.8.0
 uvicorn==0.57.0
 yt-dlp==2026.12.12
+cryptography==50.0.0

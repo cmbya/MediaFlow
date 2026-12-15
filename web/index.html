@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MediaFlow · 私人媒体库</title><link href="/style.css" rel="stylesheet"><script src="/vue.js" defer></script><script src="/ui.js" defer></script></head>
 <body><div id="app" v-cloak>
-<header><strong><b>▶</b> MediaFlow</strong><nav v-if="signed"><button v-for="t in tabs" :class="{active:t===tab}" @click="tab=t;query='';msg=''">{{t}}</button></nav><button v-if="signed" @click="logout">退出</button></header>
+<header><strong><b>▶</b> MediaFlow</strong><nav v-if="signed"><button v-for="t in tabs" :class="{active:t===tab}" @click="chooseTab(t)">{{t}}</button></nav><button v-if="signed" @click="logout">退出</button></header>
 <main>
 <form class="panel login" v-if="!signed" @submit.prevent="login"><small>MEDIAFLOW　/　NAS</small><h1>打开私人媒体库</h1><p>输入登录密码（至少 8 位）</p><input type="password" v-model="key" autocomplete="current-password" placeholder="登录密码" minlength="8" required><button class="primary">登录</button><p role="alert">{{msg}}</p></form>
 <template v-else>
@@ -23,16 +23,41 @@
 <div class="row"><button class="primary" @click="copyKey">复制地址</button><button v-if="managed" @click="rotate">重置 Key</button></div>
 <p>此地址只用于提交下载。请勿公开或通过不可信的代理转发。</p>
 </template></section>
+<template v-if="tab==='设置'">
+<template v-if="prefs">
+<form class="panel settings" @submit.prevent="saveFolder">
+<small>存储</small><h2>下载目录</h2>
+<p>当前目录　{{prefs.root}}</p>
+<label>保存到<input v-model="folder" required placeholder="填写完整目录或默认目录下的子目录"></label>
+<p>可用目录（点击填入）</p>
+<div class="paths"><button type="button" v-for="base in prefs.roots" @click="folder=base">{{base}}</button></div>
+<p>飞牛请先在应用设置中授权文件夹并重启。Docker 请填容器挂载路径。新任务使用新目录，已有文件留在原处。</p>
+<div class="row"><button type="button" @click="folder=prefs.roots[0]">填入默认目录</button><button class="primary" :disabled="busy">保存目录</button></div>
+</form>
+<h2>平台 Cookie</h2>
+<p>按需开启，关闭后保留已保存内容。支持粘贴 Cookie 请求头或导入 Netscape cookies.txt。请在可信内网或 HTTPS 下操作。</p>
+<article class="settings" v-for="(item,p) in prefs.cookies" :key="p">
+<div class="row"><h3>{{p}}</h3><div><em>{{item.enabled?'使用中':item.saved?'已停用':'未配置'}}</em>
+<button v-if="item.saved" :disabled="busy" @click="cookie(p,!item.enabled,'toggle')">{{item.enabled?'停用':'启用'}}</button></div></div>
+<textarea rows="2" autocomplete="off" spellcheck="false" :aria-label="p+' Cookie'" v-model="cookieText[p]" :placeholder="item.saved?'已加密保存，粘贴新内容可替换':'name=value; name2=value2'"></textarea>
+<div class="row"><label class="import">导入文件<input type="file" accept=".txt,text/plain" @change="readFile(p,$event)"></label>
+<aside><button v-if="item.saved" :disabled="busy" @click="cookie(p,false,'clear')">清除</button>
+<button class="primary" :disabled="busy||!cookieText[p]?.trim()" @click="cookie(p,true,'save')">保存并启用</button></aside></div>
+<p role="status" v-if="notice[p]">{{notice[p]}}</p>
+</article>
+</template></template>
+<template v-else>
 <div class="row title"><h2>{{tab==='下载'?'下载记录':tab}} <span>{{visible.length}}</span></h2><input type="search" v-model="query" placeholder="搜索作者、平台或标题"></div>
 <section v-if="!visible.length" class="empty">{{query?'没有匹配的记录':tab==='媒体库'?'下载完成后，作品会出现在这里':tab==='下载'?'还没有下载任务':'还没有订阅作者'}}</section>
 <article v-for="j in visible" :key="tab+j.id">
 <div class="row"><small>{{j.p}}　{{j.author||''}}</small><em :class="j.status">{{j.status||('每 '+j.hours+' 小时')}}</em></div>
 <h3>{{j.title||j.url}}</h3><p>{{j.engine}}　{{j.note}}</p>
 <div v-if="tab==='媒体库'" class="gallery"><template v-for="(file,n) in j.files"><video v-if="/\.(mp4|mov)$/.test(file)" controls playsinline preload="metadata" :src="'/api/file/'+j.id+'/'+n"></video><a v-else :href="'/api/file/'+j.id+'/'+n" target="_blank" rel="noopener"><img loading="lazy" :src="'/api/file/'+j.id+'/'+n" alt="作品图片"></a></template></div>
-<div class="row"><span>{{j.files?.length?j.files[0].split('/').slice(0,-1).join('/'):(j.due?'下次检查 '+new Date(j.due*1000).toLocaleString():'')}}</span><aside>
+<div class="row"><span>{{j.files?.length?(j.storage||root)+'/'+j.files[0].split('/').slice(0,-1).join('/'):(j.due?'下次检查 '+new Date(j.due*1000).toLocaleString():'')}}</span><aside>
 <template v-if="tab==='作者订阅'"><button @click="action('check',j.id)">立即检查</button><button @click="remove(j)">取消订阅</button></template>
 <template v-else><button v-if="['暂停','失败'].includes(j.status)" @click="action('retry',j.id)">重新排队</button><button v-if="j.status==='等待'" @click="action('pause',j.id)">暂停</button><a :href="j.url" target="_blank" rel="noopener noreferrer">原作品 ↗</a></template>
 </aside></div></article>
+</template>
 <footer>存储位置　{{root}}</footer>
 </template>
 </main></div></body></html>

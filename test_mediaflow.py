@@ -167,26 +167,158 @@ class Checks(unittest.TestCase):
             self.assertEqual(app.shortcut_key(), key)
             path = "/api/mcp/save"
             for bad in ("", "wrong", "12345678"):
-                self.assertEqual(client.get(path, params={"key":bad, "url":url}).status_code, 401)
-            self.assertEqual(client.get(path, params={"key":key}).status_code, 400)
-            self.assertEqual(client.get(path, params={"key":key,"url":"https://localhost/"}).status_code, 400)
+                self.assertEqual(
+                    client.get(path, params={"key": bad, "url": url}).status_code, 401
+                )
+            self.assertEqual(client.get(path, params={"key": key}).status_code, 400)
+            self.assertEqual(
+                client.get(
+                    path, params={"key": key, "url": "https://localhost/"}
+                ).status_code,
+                400,
+            )
             self.assertFalse(app.listing()["jobs"])
-            for i, link in enumerate(["https://v.douyin.com/ABC/", "https://v.kuaishou.com/xyz",
-                                      "https://www.instagram.com/reel/abc/?a=1&b=c%2Bd"], 1):
-                result = client.get(path, params={"key":key, "url":"复制打开 "+link+" 看作品"})
-                self.assertEqual(result.json(), {"ok":True, "task_id":i, "ids":[i]})
+            for i, link in enumerate(
+                [
+                    "https://v.douyin.com/ABC/",
+                    "https://v.kuaishou.com/xyz",
+                    "https://www.instagram.com/reel/abc/?a=1&b=c%2Bd",
+                ],
+                1,
+            ):
+                result = client.get(
+                    path, params={"key": key, "url": "复制打开 " + link + " 看作品"}
+                )
+                self.assertEqual(result.json(), {"ok": True, "task_id": i, "ids": [i]})
                 raw = client.get(f"{path}?key={key}&url={link}")
                 self.assertEqual(raw.json(), result.json())
                 self.assertEqual(app.listing()["jobs"][0]["url"], link)
-            self.assertEqual(client.get("/api/list",headers={"Authorization":"Bearer "+key}).status_code,401)
-            self.assertEqual(client.post("/api/shortcut/rotate").status_code,401)
+            self.assertEqual(
+                client.get(
+                    "/api/list", headers={"Authorization": "Bearer " + key}
+                ).status_code,
+                401,
+            )
+            self.assertEqual(client.post("/api/shortcut/rotate").status_code, 401)
             new = client.post("/api/shortcut/rotate", headers=admin).json()["key"]
             self.assertNotEqual(new, key)
-            self.assertEqual(client.get(path, params={"key":key,"url":url}).status_code,401)
-            self.assertEqual(client.get(path, params={"key":new,"url":url}).status_code,200)
+            self.assertEqual(
+                client.get(path, params={"key": key, "url": url}).status_code, 401
+            )
+            self.assertEqual(
+                client.get(path, params={"key": new, "url": url}).status_code, 200
+            )
 
     def test_explicit_shortcut(self):
         with patch.dict(os.environ, MF_TOKEN="password", MF_SHORTCUT="custom-key"):
             c = TestClient(app.app)
-            self.assertEqual(c.get("/api/mcp/save",params={"key":"custom-key","url":url}).status_code,200)
-            self.assertEqual(c.post("/api/shortcut/rotate", headers={"Authorization":"Bearer password"}).status_code,409)
+            self.assertEqual(
+                c.get(
+                    "/api/mcp/save", params={"key": "custom-key", "url": url}
+                ).status_code,
+                200,
+            )
+            self.assertEqual(
+                c.post(
+                    "/api/shortcut/rotate", headers={"Authorization": "Bearer password"}
+                ).status_code,
+                409,
+            )
+
+    def test_platform_cookie_controls(self):
+        store = app.login_store
+        with patch.dict(
+            os.environ, MF_TOKEN="test-password", MF_SHORTCUT="submit-only"
+        ):
+            c = TestClient(app.app)
+            endpoint = "/api/settings/cookie"
+            c.headers["authorization"] = "Bearer submit-only"
+            self.assertEqual(c.post(endpoint, json={}).status_code, 401)
+            c.headers["authorization"] = "Bearer test-password"
+            for p, domain in store.SITES.items():
+                value = "sessionid=private-test-value; id=abc=="
+                r = c.post(
+                    endpoint, json={"platform": p, "enabled": True, "value": value}
+                )
+                self.assertTrue(r.json()["enabled"])
+                self.assertNotIn("private-test-value", store.file_for(p).read_text())
+                self.assertNotIn("private-test-value", c.get("/api/settings").text)
+                app.init()
+                with httpx.Client(cookies=store.jar(p)) as http:
+                    self.assertIn(
+                        "private-test-value",
+                        http.build_request("GET", "https://www." + domain).headers[
+                            "cookie"
+                        ],
+                    )
+                    self.assertNotIn(
+                        "cookie",
+                        http.build_request("GET", "https://cdn.example.org/").headers,
+                    )
+                self.assertEqual(
+                    c.post(endpoint, json={"platform": p, "enabled": False}).json(),
+                    dict(saved=True, enabled=False),
+                )
+                with store.export(p) as args:
+                    self.assertEqual(args, [])
+                c.post(endpoint, json={"platform": p, "enabled": True})
+                with store.export(p) as args:
+                    file = Path(args[1])
+                    self.assertIn("private-test-value", file.read_text())
+                    self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+                self.assertFalse(file.exists())
+                c.post(endpoint, json={"platform": p, "clear": True})
+                self.assertFalse(store.status(p)["saved"])
+
+    def test_cookie_import_and_engine_priority(self):
+        store = app.login_store
+        old = app.DATA / "Instagram.txt"
+        old.write_text(
+            "# Netscape HTTP Cookie File\n#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tstub\n.douyin.com\tTRUE\t/\tTRUE\t0\tother\tprivate"
+        )
+        app.init()
+        self.assertNotIn("private", store.read("Instagram"))
+        self.assertRaises(ValueError, store.update, "快手", True, old.read_text())
+        with (
+            patch(
+                "resolve.primary",
+                return_value=dict(
+                    id="123", author={"name": "test"}, assets=parsed()["assets"]
+                ),
+            ),
+            patch(
+                "resolve.fallback",
+                return_value=dict(
+                    id="123", author={"name": "test"}, assets=parsed()["assets"]
+                ),
+            ),
+        ):
+            ig = "https://www.instagram.com/p/ABC/"
+            self.assertEqual(resolve.resolve(ig)["engine"], "gallery-dl")
+            self.assertEqual(resolve.resolve(url)["engine"], "ALLParse")
+            store.update("Instagram", False, clear=True)
+            app.init()
+            self.assertEqual(resolve.resolve(ig)["engine"], "ALLParse")
+
+    def test_storage_switch(self):
+        new = app.ROOT.parent / "授权文件夹"
+        new.mkdir()
+        with (
+            patch.dict(os.environ, TRIM_DATA_ACCESSIBLE_PATHS=str(new)),
+            patch("app.fetch", side_effect=fake),
+        ):
+            app.enqueue([url])
+            app.work()
+            app.set_root({"path": str(new / "新作品")})
+            app.init()
+            self.assertEqual(app.media(1, 0).path.read_bytes(), b"data")
+            self.get.stop()
+            with patch("app.resolve", return_value={**parsed(), "uid": "different"}):
+                app.enqueue([url + "?new"])
+                app.work()
+            self.assertTrue(app.media(2, 0).path.is_relative_to(new / "新作品"))
+            self.assertEqual(app.listing()["root"], str(new / "新作品"))
+            (new / "跳转").symlink_to(app.DATA)
+            for bad in ["../data", str(app.DATA), str(new / "跳转"), "/etc", ""]:
+                self.assertRaises(ValueError, app.set_root, {"path": bad})
+            self.assertEqual(app.listing()["root"], str(new / "新作品"))

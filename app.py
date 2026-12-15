@@ -16,6 +16,8 @@ from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from urllib.parse import urljoin
 import httpx, uvicorn
+import tempfile
+import login_store
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from resolve import (
@@ -64,6 +66,7 @@ def shortcut_key():
 def init():
     DATA.mkdir(exist_ok=True, parents=True)
     ROOT.mkdir(exist_ok=True, parents=True)
+    login_store.init(DATA)
     keyfile = DATA / "shortcut.key"
     if not keyfile.exists():
         with keyfile.open("x") as f:
@@ -73,8 +76,43 @@ def init():
         c.executescript("""pragma journal_mode=WAL;
         create table if not exists jobs(id integer primary key,url text unique,p text,status text,title text default '',author text default '',engine text default '',uid text,files text default '[]',note text default '',created integer,unique(p,uid));
         create table if not exists feeds(id integer primary key,url text unique,p text,hours integer,due integer,note text default '等待首次检查');
+        create table if not exists settings(name text primary key, value text not null);
         update jobs set status='等待' where status in ('解析中','下载中');
         """)
+        if "storage" not in {
+            row["name"] for row in c.execute("pragma table_info(jobs)")
+        }:
+            c.execute("alter table jobs add column storage text")
+            c.execute("update jobs set storage=? where status='完成'", (str(ROOT),))
+
+
+def roots():
+    paths = [ROOT]
+    for raw in os.getenv("TRIM_DATA_ACCESSIBLE_PATHS", "").split(":"):
+        if raw.startswith("/") and Path(raw).is_dir():
+            path = Path(raw).resolve()
+            if path != Path("/") and path not in paths:
+                paths.append(path)
+    return paths
+
+
+def checked_path(raw):
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        raise ValueError("请输入有效的目录")
+    path = Path(raw.strip())
+    if ".." in path.parts:
+        raise ValueError("目录不能包含上级跳转")
+    path = (ROOT / path).resolve()
+    if not any(path.is_relative_to(base) for base in roots()) or path.is_relative_to(
+        DATA
+    ):
+        raise ValueError("目录未授权，请选择下方的可用目录或其子目录")
+    return path
+
+
+def current_root():
+    saved = sql("select value from settings where name='root'")
+    return saved[0]["value"] if saved else str(ROOT)
 
 
 def enqueue(urls):
@@ -111,6 +149,7 @@ def fetch(url, p, dest, jid, kind):
     url = re.sub("^http:", "https:", url)
     with httpx.Client(
         proxy=proxy(p),
+        cookies=login_store.jar(p),
         trust_env=False,
         timeout=30,
         headers={"User-Agent": UA, "Referer": "https://www." + DOMAINS[p][0] + "/"},
@@ -145,21 +184,20 @@ def fetch(url, p, dest, jid, kind):
 
 
 def save(j, x):
-    root = ROOT / j["p"] / clean(x["author"]) / datetime.date.today().isoformat()
+    base = checked_path(j["storage"])
+    root = base / j["p"] / clean(x["author"]) / datetime.date.today().isoformat()
     name = (
         clean(x["title"])[:32]
         + "_"
         + hashlib.sha256(x["uid"].encode()).hexdigest()[:16]
     )
     folder = root / name
-    if not folder.resolve().is_relative_to(ROOT):
+    if not folder.resolve().is_relative_to(base):
         raise ValueError("非法存储目录")
-    tmp = root / (".partial-" + str(j["id"]))
     if folder.exists():
         raise ValueError("目标目录已存在，请检查媒体库")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True)
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=".partial-", dir=root))
     names = []
     try:
         for i, a in enumerate(x["assets"], 1):
@@ -185,7 +223,7 @@ def save(j, x):
                     )
                 )
         tmp.rename(folder)
-        return [str((folder / f).relative_to(ROOT)) for f in names]
+        return [str((folder / f).relative_to(base)) for f in names]
     finally:
         if tmp.exists():
             shutil.rmtree(tmp)
@@ -207,6 +245,7 @@ def work():
         return False
     j = rows[0]
     i = j["id"]
+    j["storage"] = current_root()
     sql("update jobs set status='解析中',note='' where id=?", i)
     try:
         for attempt in range(2):
@@ -226,8 +265,9 @@ def work():
                 if attempt or STOP.wait(2):
                     raise
         sql(
-            "update jobs set status='完成',files=?,note='' where id=?",
+            "update jobs set status='完成',files=?,storage=?,note='' where id=?",
             json.dumps(files, ensure_ascii=False),
+            j["storage"],
             i,
         )
         if bark := os.getenv("BARK_URL"):
@@ -311,11 +351,16 @@ async def protect(req: Request, next):
     if path == "/api/mcp/save":
         keys = req.query_params.getlist("key")
         expected = shortcut_key()
-        if not expected or len(keys) != 1 or not secrets.compare_digest(
-            keys[0].encode(), expected.encode()
+        if (
+            not expected
+            or len(keys) != 1
+            or not secrets.compare_digest(keys[0].encode(), expected.encode())
         ):
-            return JSONResponse({"detail": "快捷指令 Key 无效"}, 401,
-                                headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                {"detail": "快捷指令 Key 无效"},
+                401,
+                headers={"Cache-Control": "no-store"},
+            )
     elif path not in ("/", "/vue.js", "/ui.js", "/style.css", "/health"):
         auth = req.headers.get("authorization", "")
         token = os.getenv("MF_TOKEN", "")
@@ -370,8 +415,44 @@ def listing():
     for r in rows:
         r["files"] = json.loads(r["files"])
     return dict(
-        jobs=rows, feeds=sql("select * from feeds order by id desc"), root=str(ROOT)
+        jobs=rows,
+        feeds=sql("select * from feeds order by id desc"),
+        root=current_root(),
     )
+
+
+@app.get("/api/settings")
+def preferences():
+    return dict(
+        root=current_root(),
+        roots=[str(p) for p in roots()],
+        cookies={p: login_store.status(p) for p in login_store.SITES},
+    )
+
+
+@app.post("/api/settings/cookie")
+def set_login(body: dict):
+    p = body.get("platform")
+    if not isinstance(p, str) or p not in login_store.SITES:
+        raise ValueError("未知平台")
+    login_store.update(
+        p, body.get("enabled"), body.get("value", ""), body.get("clear") is True
+    )
+    return login_store.status(p)
+
+
+@app.post("/api/settings/root")
+def set_root(body: dict):
+    try:
+        dest = checked_path(body.get("path"))
+        dest.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest) as f:
+            f.write(b"ok")
+            f.flush()
+    except (RuntimeError, OSError):
+        raise ValueError("目录无法创建或写入，请检查目录权限和挂载") from None
+    sql("insert or replace into settings(name,value) values('root',?)", str(dest))
+    return dict(root=str(dest))
 
 
 @app.get("/api/shortcut")
@@ -458,12 +539,13 @@ def remove(i: int):
 
 @app.get("/api/file/{i}/{n}")
 def media(i: int, n: int):
-    row = sql("select files from jobs where id=? and status='完成'", i)
+    row = sql("select files,storage from jobs where id=? and status='完成'", i)
     files = json.loads(row[0]["files"]) if row else []
     if not 0 <= n < len(files):
         raise HTTPException(404)
-    f = (ROOT / files[n]).resolve()
-    if not f.is_relative_to(ROOT) or not f.is_file():
+    base = checked_path(row[0]["storage"] or str(ROOT))
+    f = (base / files[n]).resolve()
+    if not f.is_relative_to(base) or not f.is_file():
         raise HTTPException(404)
     return FileResponse(f)
 

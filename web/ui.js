@@ -1,10 +1,30 @@
 Vue.createApp({
- data:()=>({tabs:['下载','媒体库','作者订阅'],tab:'下载',prefix:'',managed:false,key:sessionStorage.mf||'',signed:false,input:'',query:'',author:'',hours:12,busy:false,preview:null,msg:'',jobs:[],feeds:[],root:''}),
+ data:()=>({tabs:['下载','媒体库','作者订阅','设置'],prefs:null,folder:'',cookieText:{},notice:{},tab:'下载',prefix:'',managed:false,key:sessionStorage.mf||'',signed:false,input:'',query:'',author:'',hours:12,busy:false,preview:null,msg:'',jobs:[],feeds:[],root:''}),
  computed:{
  active(){return this.jobs.filter(j=>['等待','下载中','解析中'].includes(j.status)).length},
  visible(){return (this.tab==='作者订阅'?this.feeds:this.jobs).filter(j=>(this.tab!=='媒体库'||j.status==='完成')&&[j.p,j.title,j.url,j.author].join(' ').toLowerCase().includes(this.query.toLowerCase()))}
  },
  methods:{
+ chooseTab(t){
+  this.tab=t;this.query='';this.msg='';this.prefix='';this.cookieText={};this.notice={}
+  if(t==='设置')this.run(async()=>{this.prefs=await this.api('settings');this.folder=this.prefs.root})
+ },
+ saveFolder(){this.run(async()=>{const x=await this.api('settings/root',{path:this.folder});this.folder=this.prefs.root=x.root;this.msg='目录已保存，新启动的任务将使用此位置'})},
+ async readFile(p,event){
+  const el=event.target,file=el.files[0];if(!file)return
+  try{if(file.size>512000)throw Error('文件过大');this.cookieText[p]=await file.text();this.notice[p]='已读取文件，请点击保存并启用'}
+  catch(e){this.notice[p]=e.message}finally{el.value=''}
+ },
+ async cookie(p,enabled,mode){
+  if(mode==='clear'&&!confirm('清除 '+p+' 的 Cookie？'))return
+  this.busy=true;this.notice[p]=''
+  try{
+   const value=mode==='save'?this.cookieText[p]:''
+   const state=await this.api('settings/cookie',{platform:p,enabled,value,clear:mode==='clear'})
+   this.prefs.cookies[p]=state;this.cookieText[p]=''
+   this.notice[p]=mode==='clear'?'已清除':enabled?'已启用，后续请求会尝试使用 Cookie':'已停用，仍保留加密内容'
+  }catch(e){this.notice[p]=e.message}finally{this.busy=false}
+ },
  async api(path,body,method){let r=await fetch('/api/'+path,{method:method||(body?'POST':'GET'),headers:{Authorization:'Bearer '+this.key,'Content-Type':'application/json'},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.detail||'请求失败');return x},
  showKey(x){this.managed=x.managed;this.prefix=location.origin+'/api/mcp/save?key='+encodeURIComponent(x.key)+'&url='},
  toggleKey(){if(this.prefix){this.prefix='';this.msg='';return}this.run(async()=>this.showKey(await this.api('shortcut')))},

@@ -14,3 +14,10 @@ SHA256SUMS
 engine/parse.js
 out/
 .venv/
+
+*.login
+*.key
+cookies.txt
+Instagram.txt
+抖音.txt
+快手.txt
